@@ -106,6 +106,7 @@ lemma deg_bound' {V : Type*} [Fintype V] (G : SimpleGraph V) [DecidableRel G.Adj
   exact ⟨i, (hSmem i).mp hi.1, (hTmem i).mp hi.2⟩
   done
 
+-- this complies in the actual file
 lemma deg_bound {V : Type*} [Fintype V] (G : SimpleGraph V) [DecidableRel G.Adj]
     (n : ℕ) (v : Fin (n + 1) ≃ V)
     (h : ∀ i : Fin n,
@@ -116,7 +117,54 @@ lemma deg_bound {V : Type*} [Fintype V] (G : SimpleGraph V) [DecidableRel G.Adj]
   exact h i hi
   done
 
-theorem OreTheorem_v (G : SimpleGraph V) [Fintype V] [DecidableEq V] [DecidableRel G.Adj]
-(h : 3 ≤ Fintype.card V) (ore : ∀ u v : V, u ≠ v → ¬ G.Adj u v → G.degree u + G.degree v ≥ n):
+theorem OreTheorem (G : SimpleGraph V) [DecidableRel G.Adj]
+    (h : 3 ≤ Fintype.card V)
+    (ore : ∀ u v : V, u ≠ v → ¬ G.Adj u v →
+      Fintype.card V ≤ G.degree u + G.degree v ) :
     G.IsHamiltonian := by
-  sorry
+  -- each lemma in the lean project outline will be noted
+  classical
+  by_contra hlt
+  -- lemma 1.1
+  obtain ⟨H, hGH, hH, hmax⟩ := exists_maximal_nonHamiltonian_supergraph G hlt
+  -- lemma 2.1, using lemma 3.1 in its proof
+  obtain ⟨x, y, hxy, hnadj⟩ := exists_ne_not_adj_of_not_isHamiltonian h hH
+  -- lemma 2.2
+  have hH' : (H ⊔ edge x y).IsHamiltonian := hmax x y hxy hnadj
+  obtain ⟨p, hp⟩ := exists_isHamiltonian_walk_of_isHamiltonian_sup_edge hxy hnadj hH hH'
+  -- H still satisfies ore's condition, uses lemma 1.2 (_root_.degree_mono)
+  have oreH : ∀ u v : V, u ≠ v → ¬ H.Adj u v →
+      Fintype.card V ≤ H.degree u + H.degree v := by
+    intro u v huv hnadjH
+    have hnadjG : ¬ G.Adj u v := fun hg => hnadjH (hGH hg)
+    have h1 := ore u v huv hnadjG
+    have h2 := _root_.degree_mono hGH u
+    have h3 := _root_.degree_mono hGH v
+    grind
+  -- finding a hamiltonian path of length n
+  -- lemma 1.3 (hamiltonianPath_bijective_and_reverse)
+  have hbij : Function.Bijective p.support.get := (hamiltonianPath_bijective_and_reverse p hp).1
+  have hlen : p.support.length = p.length + 1 := Walk.length_support p
+  obtain ⟨e, he⟩ : ∃ e : Fin (p.length + 1) ≃ V, ∀ i, e i = p.getVert i.val := by
+    refine ⟨(finCongr hlen.symm).trans (Equiv.ofBijective p.support.get hbij), fun i => ?_⟩
+    exact (congrFun (Walk.getVert_comp_val_eq_get_support p) (Fin.cast hlen.symm i)).symm
+  have h0 : e 0 = x := by simp [he]
+  have hl : e (Fin.last p.length) = y := by simp [he]
+  -- consider adjacency of each vertex along the path to v1 and vn
+  -- lemma 3.2 (no_cross_edges), which is contrapose of lemma 3.1
+  have hcross : ∀ i : Fin p.length,
+      ¬ (H.Adj (e 0) (e i.succ) ∧ H.Adj (e i.castSucc) (e (Fin.last p.length))) := by
+    intro i
+    have hi := i.isLt
+    have h1 : e i.succ = p.getVert (i.val + 1) := by simp [he]
+    have h2 : e i.castSucc = p.getVert i.val := by simp [he]
+    rw [h0, hl, h1, h2]
+    have hc := no_cross_edges H p hp h hH (i.val + 1) (by grind) (by grind)
+    (rwa [Nat.add_sub_cancel] at hc)
+  -- condition fulfilled, bound contradicts ore's condition
+  -- lemma 4.2 (deg_bound)
+  have hdeg := deg_bound H p.length e hcross
+  rw [h0, hl] at hdeg
+  have hlenP := hp.length_eq
+  have hore := oreH x y hxy hnadj
+  grind

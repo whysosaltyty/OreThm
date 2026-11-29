@@ -12,7 +12,7 @@ open SimpleGraph
 #check SimpleGraph.IsHamiltonian
 #check Walk.IsHamiltonian.isHamiltonian_of_adj
 
-variable {V : Type*}
+variable {V : Type*} [Fintype V] [DecidableEq V]
 variable {n : ℕ}
 /- V = V(G) size, Fintype for V to have finite cardinality, DecidableEq for vertex comparison-/
 
@@ -106,7 +106,6 @@ lemma deg_bound' {V : Type*} [Fintype V] (G : SimpleGraph V) [DecidableRel G.Adj
   exact ⟨i, (hSmem i).mp hi.1, (hTmem i).mp hi.2⟩
   done
 
--- this complies in the actual file
 lemma deg_bound {V : Type*} [Fintype V] (G : SimpleGraph V) [DecidableRel G.Adj]
     (n : ℕ) (v : Fin (n + 1) ≃ V)
     (h : ∀ i : Fin n,
@@ -117,6 +116,7 @@ lemma deg_bound {V : Type*} [Fintype V] (G : SimpleGraph V) [DecidableRel G.Adj]
   exact h i hi
   done
 
+-- this complies in the actual file
 theorem OreTheorem (G : SimpleGraph V) [DecidableRel G.Adj]
     (h : 3 ≤ Fintype.card V)
     (ore : ∀ u v : V, u ≠ v → ¬ G.Adj u v →
@@ -168,3 +168,4 @@ theorem OreTheorem (G : SimpleGraph V) [DecidableRel G.Adj]
   have hlenP := hp.length_eq
   have hore := oreH x y hxy hnadj
   grind
+  done

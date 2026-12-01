@@ -1,0 +1,522 @@
+import Mathlib.Combinatorics.SimpleGraph.Hamiltonian
+import Mathlib.Combinatorics.SimpleGraph.Finite
+import Mathlib.Combinatorics.SimpleGraph.Operations
+import Mathlib.Combinatorics.SimpleGraph.Paths
+
+/-! Gathering everyone's work here -/
+
+open SimpleGraph
+
+--checks
+#check Nat.sub_add_cancel
+
+#check Walk.take
+#check Walk.drop
+#check Walk.reverse
+#check Walk.cons
+#check Walk.append
+
+#check Walk.support_append
+#check Walk.support_cons
+#check Walk.support_take
+#check Walk.support_reverse
+#check Walk.drop_support_eq_support_drop_min
+
+#check List.reverse_perm
+#check List.Perm.append_left
+#check List.Perm.count_eq
+#check List.take_append_drop
+
+#check Walk.IsHamiltonian.length_eq
+#check Walk.IsHamiltonian.isPath
+#check Walk.isPath_copy
+#check Walk.isCycle_iff_isPath_tail_and_le_length
+#check Walk.isHamiltonianCycle_iff_isCycle_and_length_eq
+
+#check SimpleGraph.completeGraph
+#check SimpleGraph.IsHamiltonian
+#check Walk.IsHamiltonian.isHamiltonian_of_adj
+--checks end here
+
+variable {V : Type*} [Fintype V] [DecidableEq V]
+variable (H : SimpleGraph V)
+variable {n : ℕ}
+
+--member 1 : Yash Pudaruth
+
+/-- **Lemma 1.1.** Every non-Hamiltonian graph `G` is a subgraph of a non-Hamiltonian graph `H`
+on the same vertex set such that adding any missing edge to `H` creates a Hamiltonian graph. -/
+theorem exists_maximal_nonHamiltonian_supergraph
+    (G : SimpleGraph V) [DecidableRel G.Adj] (hG : ¬ G.IsHamiltonian) :
+    ∃ H : SimpleGraph V, G ≤ H ∧ ¬ H.IsHamiltonian ∧
+      ∀ u v : V, u ≠ v → ¬ H.Adj u v →
+        (H ⊔ SimpleGraph.fromEdgeSet {s(u, v)}).IsHamiltonian := by
+  classical
+  suffices key : ∀ n : ℕ, ∀ H : SimpleGraph V, Hᶜ.edgeFinset.card = n → G ≤ H →
+      ¬ H.IsHamiltonian → ∃ H' : SimpleGraph V, G ≤ H' ∧ ¬ H'.IsHamiltonian ∧
+        ∀ u v : V, u ≠ v → ¬ H'.Adj u v →
+          (H' ⊔ SimpleGraph.fromEdgeSet {s(u, v)}).IsHamiltonian from
+    key _ G rfl le_rfl hG
+  intro n
+  induction n using Nat.strong_induction_on with
+  | _ n ih =>
+    intro H hn hGH hH
+    by_cases hmax : ∀ u v : V, u ≠ v → ¬ H.Adj u v →
+        (H ⊔ SimpleGraph.fromEdgeSet {s(u, v)}).IsHamiltonian
+    · exact ⟨H, hGH, hH, hmax⟩
+    · push Not at hmax
+      obtain ⟨u, v, huv, hnadj, hnotham⟩ := hmax
+      have hlt : H < H ⊔ SimpleGraph.fromEdgeSet {s(u, v)} := by
+        refine lt_of_le_of_ne le_sup_left ?_
+        intro heq
+        apply hnadj
+        rw [heq]
+        simp [huv]
+      have hcard : (H ⊔ SimpleGraph.fromEdgeSet {s(u, v)})ᶜ.edgeFinset.card < n := by
+        rw [← hn]
+        apply Finset.card_lt_card
+        rw [SimpleGraph.edgeFinset_ssubset_edgeFinset]
+        exact compl_lt_compl_iff_lt.mpr hlt
+      exact ih _ hcard _ (by convert rfl) (hGH.trans le_sup_left) hnotham
+
+/-- **Lemma 1.2.** If `G ≤ H`, then `dG(v) ≤ dH(v)` for every vertex `v`. -/
+theorem degree_mono {G H : SimpleGraph V} [DecidableRel G.Adj] [DecidableRel H.Adj]
+    (hle : G ≤ H) (v : V) : G.degree v ≤ H.degree v := by
+  unfold SimpleGraph.degree
+  apply Finset.card_le_card
+  intro u hu
+  rw [SimpleGraph.mem_neighborFinset] at hu ⊢
+  exact hle hu
+
+/-- **Lemma 1.3.** If `P = v₁ ⋯ vₙ` is a Hamiltonian path, then `i ↦ vᵢ` is a bijection from
+`{1, ..., n}` to the vertex set, and the reversed path `vₙ ⋯ v₁` is also Hamiltonian. -/
+theorem hamiltonianPath_bijective_and_reverse
+    {G : SimpleGraph V} {x y : V} (p : G.Walk x y) (hp : p.IsHamiltonian) :
+    Function.Bijective p.support.get ∧ p.reverse.IsHamiltonian := by
+  refine ⟨⟨?_, ?_⟩, ?_⟩
+  · -- injective
+    exact List.nodup_iff_injective_get.mp
+      (List.nodup_iff_count_le_one.mpr fun v => (hp v).le)
+  · -- surjective
+    intro v
+    have hmem : v ∈ p.support :=
+      List.count_pos_iff.mp (by rw [hp v]; exact Nat.one_pos)
+    exact List.mem_iff_get.mp hmem
+  · -- reversed walk is still Hamiltonian
+    intro v
+    rw [SimpleGraph.Walk.support_reverse, List.count_reverse]
+    exact hp v
+
+--member 2 : Ivy Cai
+/-! ## Lemma 2.1 -/
+
+/-- **Lemma 2.1.** A non-Hamiltonian graph on at least 3 vertices has two distinct
+non-adjacent vertices.
+
+The hypothesis `3 ≤ Fintype.card V` is needed: on 2 vertices, `K₂` is not Hamiltonian but has
+no non-adjacent pair. -/
+theorem exists_ne_not_adj_of_not_isHamiltonian [Fintype V] [DecidableEq V] {G : SimpleGraph V}
+    (hcard : 3 ≤ Fintype.card V) (hG : ¬ G.IsHamiltonian) :
+    ∃ u v : V, u ≠ v ∧ ¬ G.Adj u v := by
+  by_contra h
+  push Not at h
+  have hG_top : G = ⊤ := by
+    ext u v
+    rw [top_adj]
+    exact ⟨G.ne_of_adj, h u v⟩
+  apply hG
+  rw [hG_top]
+  exact isHamiltonian_top hcard
+
+/-! ## Helper lemmas for Lemma 2.2 -/
+
+/-- An edge of `H ⊔ edge x y` other than `s(x, y)` is an edge of `H`. -/
+theorem mem_edgeSet_of_mem_edgeSet_sup_edge {H : SimpleGraph V} {x y : V} (hxy : x ≠ y)
+    {e : Sym2 V} (he : e ∈ (H ⊔ edge x y).edgeSet) (hne : e ≠ s(x, y)) :
+    e ∈ H.edgeSet := by
+  rw [edgeSet_sup, edgeSet_edge_of_ne hxy] at he
+  rcases he with he | he
+  · exact he
+  · exact absurd (Set.mem_singleton_iff.mp he) hne
+
+/-- In a path starting at `x`, the only edge at `x` is the first one:
+if `s(x, y)` is an edge of the path, then the second vertex of the path is `y`. -/
+theorem snd_eq_of_isPath_of_mem_edges {G : SimpleGraph V} {x y z : V} {p : G.Walk x z}
+    (hp : p.IsPath) (h : s(x, y) ∈ p.edges) : p.snd = y := by
+  cases p with
+  | nil => simp at h
+  | cons hadj r =>
+    rw [Walk.cons_isPath_iff] at hp
+    rw [Walk.edges_cons, List.mem_cons] at h
+    rcases h with h | h
+    · rw [Walk.snd_cons]
+      exact (Sym2.congr_right.mp h).symm
+    · exact absurd (r.fst_mem_support_of_mem_edges h) hp.2
+
+/-- The edge list of a non-empty walk is its first edge followed by the edges of its tail. -/
+theorem edges_eq_cons_edges_tail {G : SimpleGraph V} {u v : V} (p : G.Walk u v) (hp : ¬ p.Nil) :
+    p.edges = s(u, p.snd) :: p.tail.edges := by
+  conv_lhs => rw [← p.cons_tail_eq hp]
+  rw [Walk.edges_cons]
+
+/-- Core of Lemma 2.2: if a Hamiltonian cycle `c` of `H ⊔ edge x y` starts with the step `x → y`,
+then deleting that first edge leaves a Hamiltonian path of `H` from `y` to `x`;
+reversing it gives a Hamiltonian path of `H` from `x` to `y`. -/
+theorem exists_isHamiltonian_walk_of_snd_eq [DecidableEq V] {H : SimpleGraph V} {x y : V}
+    (hxy : x ≠ y)
+    (c : (H ⊔ edge x y).Walk x x) (hc : c.IsHamiltonianCycle) (hsnd : c.snd = y) :
+    ∃ p : H.Walk x y, p.IsHamiltonian := by
+  have hnil : ¬ c.Nil := hc.not_nil
+  have hnodup : c.edges.Nodup := hc.edges_nodup
+  rw [edges_eq_cons_edges_tail c hnil, List.nodup_cons] at hnodup
+  have hnotmem : s(x, y) ∉ c.tail.edges := by
+    intro h
+    apply hnodup.1
+    convert h using 2
+  have hsub : ∀ e ∈ c.tail.edges, e ∈ H.edgeSet := by
+    intro e he
+    apply mem_edgeSet_of_mem_edgeSet_sup_edge hxy (c.tail.edges_subset_edgeSet he)
+    rintro rfl
+    exact hnotmem he
+  refine ⟨((c.tail.transfer H hsub).reverse).copy rfl hsnd, ?_⟩
+  rw [Walk.isHamiltonian_copy, Walk.isHamiltonian_reverse, Walk.isHamiltonian_transfer]
+  exact hc.isHamiltonian_tail
+
+/-! ## Lemma 2.2 -/
+
+/-- **Lemma 2.2.** If `H` is not Hamiltonian, `x ≠ y` are non-adjacent, and `H + xy` is
+Hamiltonian, then `H` has a Hamiltonian path from `x` to `y`.
+
+(The hypothesis `¬ H.Adj x y` is not actually used in the proof: if `x` and `y` were adjacent,
+then `H ⊔ edge x y = H` and the hypotheses would contradict each other. It is kept so the
+statement matches the outline.) -/
+theorem exists_isHamiltonian_walk_of_isHamiltonian_sup_edge [Fintype V] [DecidableEq V]
+    {H : SimpleGraph V} {x y : V}
+    (hxy : x ≠ y) (_hnadj : ¬ H.Adj x y) (hH : ¬ H.IsHamiltonian)
+    (hH' : (H ⊔ edge x y).IsHamiltonian) :
+    ∃ p : H.Walk x y, p.IsHamiltonian := by
+  have : Nontrivial V := ⟨⟨x, y, hxy⟩⟩
+  -- Step 1: take a Hamiltonian cycle `c` of `H + xy` based at `x`.
+  obtain ⟨c, hc⟩ := hH'.exists_isHamiltonianCycle x
+  have hnil : ¬ c.Nil := hc.not_nil
+  -- Step 2: `c` must use the new edge `xy`, otherwise it would be a Hamiltonian cycle of `H`.
+  have hmem : s(x, y) ∈ c.edges := by
+    by_contra hnotmem
+    have hsub : ∀ e ∈ c.edges, e ∈ H.edgeSet := by
+      intro e he
+      apply mem_edgeSet_of_mem_edgeSet_sup_edge hxy (c.edges_subset_edgeSet he)
+      rintro rfl
+      exact hnotmem he
+    exact hH ((Walk.isHamiltonianCycle_transfer hsub).mpr hc).isHamiltonian
+  -- Step 3: since `x` is the base point, the edge `xy` is either the first or the last edge of `c`.
+  by_cases hsnd : c.snd = y
+  · -- `xy` is the first edge.
+    exact exists_isHamiltonian_walk_of_snd_eq hxy c hc hsnd
+  · -- `xy` is the last edge, so it is the first edge of the reversed cycle.
+    have hmem_tail : s(x, y) ∈ c.tail.edges := by
+      rw [edges_eq_cons_edges_tail c hnil, List.mem_cons] at hmem
+      rcases hmem with h | h
+      · exact absurd (Sym2.congr_right.mp h).symm hsnd
+      · exact h
+    have hpath : c.tail.reverse.IsPath := hc.isHamiltonian_tail.isPath.reverse
+    have hmem_rev : s(x, y) ∈ c.tail.reverse.edges := by
+      rw [Walk.edges_reverse, List.mem_reverse]
+      exact hmem_tail
+    have hpen : c.tail.reverse.snd = y := snd_eq_of_isPath_of_mem_edges hpath hmem_rev
+    have hlen : c.length ≠ 1 := by
+      have := hc.three_le_length
+      omega
+    rw [Walk.snd_reverse, Walk.penultimate_tail_eq_penultimate hlen] at hpen
+    apply exists_isHamiltonian_walk_of_snd_eq hxy c.reverse hc.reverse
+    rw [Walk.snd_reverse]
+    exact hpen
+
+--member 3 : Peerawit Suriya
+
+-- Lemma 3.1 construct hamiltonian cycle
+theorem cycle_construction
+    {x y : V}
+    (p : H.Walk x y)
+    (hp : p.IsHamiltonian)
+    (hn : 3 ≤ Fintype.card V)
+    (j : ℕ)
+    (hj1 : 1 ≤ j)
+    (hj2 : j ≤ p.length)
+    (hx : H.Adj x (p.getVert j))
+    (hy : H.Adj (p.getVert (j - 1)) y) :
+    H.IsHamiltonian := by
+
+  --construct new walk
+  --construct the first part of new walk
+  let p1 : H.Walk x (p.getVert (j - 1)) :=
+    p.take (j - 1)
+  --construct the second part
+  let p2 : H.Walk y (p.getVert j) :=
+    (p.drop j).reverse
+  let p3 : H.Walk (p.getVert (j - 1)) (p.getVert j) :=
+    Walk.cons hy p2
+  --join p1 and p3 together
+  let q : H.Walk x (p.getVert j) :=
+    p1.append p3
+
+  --have hq : q.IsHamiltonian := by
+    --exact hp
+  --the problem here is lean does not know that q is hamiltonian
+
+  --need to describe the support of q
+  have hs : q.support =
+      p.support.take j ++ (p.support.drop j).reverse := by
+    --simp [q, p1, p2, p3]
+    simp only[q, p1, p2, p3]
+    rw [Walk.support_append]
+    rw [Walk.support_cons]
+    rw [List.tail]
+    rw [Walk.support_take]
+    rw [Walk.support_reverse]
+    rw [Walk.drop_support_eq_support_drop_min]
+    rw [Nat.min_eq_left hj2]
+    --simplify j - 1 + 1 term
+    have hj : j - 1 + 1 = j := by
+      -- simp
+      exact Nat.sub_add_cancel hj1
+    rw [hj]
+    done
+
+  --we will show that q.support = permutation of p.support
+  have hperm : q.support.Perm p.support := by
+    rw [hs]
+    --lemma showing that reversing a list preserves its elements
+    have hreverse : (p.support.drop j).reverse.Perm (p.support.drop j) := by
+      exact List.reverse_perm (p.support.drop j)
+  -- append the first part
+    have happend : (p.support.take j ++ (p.support.drop j).reverse).Perm
+      (p.support.take j ++ p.support.drop j) := by
+      apply List.Perm.append_left
+      exact hreverse
+    -- exact happend
+    rw [List.take_append_drop] at happend
+    exact happend
+    done
+
+  --we now show that q is hamiltonian path
+  have hq : q.IsHamiltonian := by
+    -- exact hp
+    rw [Walk.IsHamiltonian] at hp
+    rw [Walk.IsHamiltonian]
+    intro v
+    -- exact hp v
+    --use the fact that permutations preserve counts
+    rw [hperm.count_eq v]
+    exact hp v
+    done
+
+  -- now we will construct hamiltonian cycle
+  --reverse the direction of the closing edge
+  have hx' : H.Adj (p.getVert j) x := by
+    apply H.adj_symm
+    exact hx
+  --construct closed walk
+  let c : H.Walk (p.getVert j) (p.getVert j) :=
+    Walk.cons hx' q
+  --calculating the length of closed walk
+  have hlen : c.length = Fintype.card V := by
+    have hqLength := hq.length_eq
+    simp only [c, Walk.length_cons]
+    grind
+    done
+  --show that the closed walk is a cycle
+  have hc : c.IsCycle := by
+    rw [Walk.isCycle_iff_isPath_tail_and_le_length]
+    constructor
+    · have hqPath : q.IsPath := by
+        exact hq.isPath
+      simp only [c, Walk.tail_cons]
+      -- exact hqPath
+      -- simpa using hqPath
+      --need to deal with Walk.copy
+      exact (Walk.isPath_copy q _ _).2 hqPath
+    · grind
+    done
+  --Show that the cycle is Hamiltonian
+  have hcHam : c.IsHamiltonianCycle := by
+    rw [Walk.isHamiltonianCycle_iff_isCycle_and_length_eq]
+    constructor
+    · exact hc
+    · exact hlen
+    done
+
+  --conclude that H is Hamiltonian
+  -- exact hcHam
+  unfold SimpleGraph.IsHamiltonian
+  intro hV
+  refine ⟨p.getVert j, c, ?_⟩
+  exact hcHam
+  done
+
+-- Lemma 3.2
+theorem no_cross_edges
+    {x y : V}
+    (p : H.Walk x y)
+    (hp : p.IsHamiltonian)
+    (hn : 3 ≤ Fintype.card V)
+    (hH : ¬ H.IsHamiltonian)
+    (j : ℕ)
+    (hj1 : 1 ≤ j)
+    (hj2 : j ≤ p.length) :
+    ¬ (H.Adj x (p.getVert j) ∧
+       H.Adj (p.getVert (j - 1)) y) := by
+  contrapose hH
+  exact cycle_construction H p hp hn j hj1 hj2 hH.1 hH.2
+  done
+
+--member 4 : Siraphob Buahong
+
+-- for s ≤ v there is a path from a to b with length s in the complete graph.
+-- for some a b and path between, it is a path and vertices on p are 'in s' i.e. path has length s.
+lemma exists_path_with_support (s : Finset V) :
+    s = ∅ ∨ ∃ (a b : V) (p : (⊤ : SimpleGraph V).Walk a b),
+      p.IsPath ∧ ∀ v, v ∈ p.support ↔ v ∈ s := by
+      classical
+      refine Finset.induction_on s (Or.inl rfl) ?_
+      intro x s hx ih
+      right
+      rcases ih with rfl | ⟨a, b, p, hp, hsupp⟩
+      · exact ⟨x, x, Walk.nil, Walk.IsPath.nil, by exact fun v ↦ Eq.to_iff rfl⟩
+      · have hxs : x ∉ p.support := fun h => hx ((hsupp x).1 h)
+        have hxa : x ≠ a := fun h => hx (by rw [h]; exact (hsupp a).1 p.start_mem_support)
+        have hadj : (⊤ : SimpleGraph V).Adj x a := by simpa using hxa
+        refine ⟨x, b, Walk.cons hadj p, ?_, ?_⟩
+        · exact Walk.IsPath.cons hp hxs
+        · intro v
+          grind
+      done
+
+theorem complete_isHamiltonian (hn : 3 ≤ Fintype.card V) :
+    (⊤ : SimpleGraph V).IsHamiltonian := by
+  rcases exists_path_with_support (Finset.univ : Finset V) with h0 | ⟨a, b, p, hp, hsupp⟩
+  · have := congrArg Finset.card h0
+    grind
+  · have hham : p.IsHamiltonian := hp.isHamiltonian_of_mem fun v => (hsupp v).2 (Finset.mem_univ v)
+    have hlen := hham.length_eq
+    have hab : a ≠ b := by
+      rintro rfl
+      have hnil : p.Nil := Walk.isPath_iff_nil.1 hp
+      grind
+    exact hham.isHamiltonian_of_adj (by simpa using hab) (by grind)
+    done
+
+#check IsHamiltonian
+
+--contra of deg_bound
+
+lemma deg_bound' {V : Type*} [Fintype V] (G : SimpleGraph V) [DecidableRel G.Adj]
+    (n : ℕ) (v : Fin (n + 1) ≃ V)
+    (hlt : n < G.degree (v 0) + G.degree (v (Fin.last n))) :
+    ∃ i : Fin n, G.Adj (v 0) (v i.succ) ∧ G.Adj (v i.castSucc) (v (Fin.last n)) := by
+--two neighbor sets for v0 and vn
+  obtain ⟨S, hSmem⟩ : ∃ S : Finset (Fin n),
+      ∀ i, i ∈ S ↔ G.Adj (v 0) (v i.succ) :=
+    ⟨Finset.univ.filter (fun i => G.Adj (v 0) (v i.succ)), fun i => by simp⟩
+  obtain ⟨T, hTmem⟩ : ∃ T : Finset (Fin n),
+      ∀ i, i ∈ T ↔ G.Adj (v i.castSucc) (v (Fin.last n)) :=
+    ⟨Finset.univ.filter (fun i => G.Adj (v i.castSucc) (v (Fin.last n))), fun i => by simp⟩
+--|S| = deg.v0
+  have hS : S.card = G.degree (v 0) := by
+    rw [← G.card_neighborFinset_eq_degree (v 0)]
+    apply Finset.card_bij (fun i _ => v i.succ)
+    · intro i hi
+      rw [SimpleGraph.mem_neighborFinset]
+      grind
+    · intro i _ j _ hij
+      exact Fin.succ_injective _ (v.injective hij)
+    · intro w hw
+      rw [SimpleGraph.mem_neighborFinset] at hw
+      obtain ⟨k, rfl⟩ := v.surjective w
+      rcases Fin.eq_zero_or_eq_succ k with rfl | ⟨i, rfl⟩
+      · grind
+      · grind
+--|T| = deg.vn, same strat as before
+  have hT : T.card = G.degree (v (Fin.last n)) := by
+    rw [← G.card_neighborFinset_eq_degree (v (Fin.last n))]
+    apply Finset.card_bij (fun i _ => v i.castSucc)
+    · intro i hi
+      rw [SimpleGraph.mem_neighborFinset]
+      exact ((hTmem i).mp hi).symm
+    · intro i _ j _ hij
+      exact Fin.castSucc_injective _ (v.injective hij)
+    · intro w hw
+      rw [SimpleGraph.mem_neighborFinset] at hw
+      obtain ⟨k, rfl⟩ := v.surjective w
+      rcases Fin.eq_castSucc_or_eq_last k with ⟨i, rfl⟩ | rfl
+      · exact ⟨i, (hTmem i).mpr hw.symm, rfl⟩
+      · grind
+--the rest (pigeonhole for S ∩ T)
+  have hU := Finset.card_union_add_card_inter S T
+  have hle : (S ∪ T).card ≤ n := by simpa using Finset.card_le_univ (S ∪ T)
+  have hpos : 0 < (S ∩ T).card := by grind
+  obtain ⟨i, hi⟩ := Finset.card_pos.mp hpos
+  rw [Finset.mem_inter] at hi
+  exact ⟨i, (hSmem i).mp hi.1, (hTmem i).mp hi.2⟩
+  done
+
+lemma deg_bound {V : Type*} [Fintype V] (G : SimpleGraph V) [DecidableRel G.Adj]
+    (n : ℕ) (v : Fin (n + 1) ≃ V)
+    (h : ∀ i : Fin n,
+      ¬ (G.Adj (v 0) (v i.succ) ∧ G.Adj (v i.castSucc) (v (Fin.last n)))) :
+    G.degree (v 0) + G.degree (v (Fin.last n)) ≤ n := by
+  by_contra hlt
+  obtain ⟨i, hi⟩ := deg_bound' G n v (by grind)
+  exact h i hi
+  done
+
+theorem OreTheorem (G : SimpleGraph V) [DecidableRel G.Adj]
+    (h : 3 ≤ Fintype.card V)
+    (ore : ∀ u v : V, u ≠ v → ¬ G.Adj u v →
+      Fintype.card V ≤ G.degree u + G.degree v ) :
+    G.IsHamiltonian := by
+  -- each lemma in the lean project outline will be noted
+  classical
+  by_contra hlt
+  -- lemma 1.1
+  obtain ⟨H, hGH, hH, hmax⟩ := exists_maximal_nonHamiltonian_supergraph G hlt
+  -- lemma 2.1, using lemma 3.1 in its proof
+  obtain ⟨x, y, hxy, hnadj⟩ := exists_ne_not_adj_of_not_isHamiltonian h hH
+  -- lemma 2.2
+  have hH' : (H ⊔ edge x y).IsHamiltonian := hmax x y hxy hnadj
+  obtain ⟨p, hp⟩ := exists_isHamiltonian_walk_of_isHamiltonian_sup_edge hxy hnadj hH hH'
+  -- H still satisfies ore's condition, uses lemma 1.2 (_root_.degree_mono)
+  have oreH : ∀ u v : V, u ≠ v → ¬ H.Adj u v →
+      Fintype.card V ≤ H.degree u + H.degree v := by
+    intro u v huv hnadjH
+    have hnadjG : ¬ G.Adj u v := fun hg => hnadjH (hGH hg)
+    have h1 := ore u v huv hnadjG
+    have h2 := _root_.degree_mono hGH u
+    have h3 := _root_.degree_mono hGH v
+    grind
+  -- finding a hamiltonian path of length n
+  -- lemma 1.3 (hamiltonianPath_bijective_and_reverse)
+  have hbij : Function.Bijective p.support.get := (hamiltonianPath_bijective_and_reverse p hp).1
+  have hlen : p.support.length = p.length + 1 := Walk.length_support p
+  obtain ⟨e, he⟩ : ∃ e : Fin (p.length + 1) ≃ V, ∀ i, e i = p.getVert i.val := by
+    refine ⟨(finCongr hlen.symm).trans (Equiv.ofBijective p.support.get hbij), fun i => ?_⟩
+    exact (congrFun (Walk.getVert_comp_val_eq_get_support p) (Fin.cast hlen.symm i)).symm
+  have h0 : e 0 = x := by simp [he]
+  have hl : e (Fin.last p.length) = y := by simp [he]
+  -- consider adjacency of each vertex along the path to v1 and vn
+  -- lemma 3.2 (no_cross_edges), which is contrapose of lemma 3.1
+  have hcross : ∀ i : Fin p.length,
+      ¬ (H.Adj (e 0) (e i.succ) ∧ H.Adj (e i.castSucc) (e (Fin.last p.length))) := by
+    intro i
+    have hi := i.isLt
+    have h1 : e i.succ = p.getVert (i.val + 1) := by simp [he]
+    have h2 : e i.castSucc = p.getVert i.val := by simp [he]
+    rw [h0, hl, h1, h2]
+    have hc := no_cross_edges H p hp h hH (i.val + 1) (by grind) (by grind)
+    (rwa [Nat.add_sub_cancel] at hc)
+  -- condition fulfilled, bound contradicts ore's condition
+  -- lemma 4.2 (deg_bound)
+  have hdeg := deg_bound H p.length e hcross
+  rw [h0, hl] at hdeg
+  have hlenP := hp.length_eq
+  have hore := oreH x y hxy hnadj
+  grind
